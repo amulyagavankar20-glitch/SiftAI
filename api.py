@@ -1,22 +1,27 @@
+import hmac
+import logging
 import os
 import threading
+import time
 import uuid
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
+import config
 from research_graph import run_research_graph
-from tools.extraction import clear_evidence_ledger, evidence_snapshot, set_job_evidence_ledger
+from tools.extraction import evidence_snapshot, set_job_evidence_ledger
 
 load_dotenv()
 
-DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GROQ_MODEL = config.DEFAULT_GROQ_MODEL
 RATE_LIMIT_SAFE_MAX_ITERATIONS = 6
 
 
@@ -41,17 +46,59 @@ class ResearchJob(BaseModel):
 
 
 app = FastAPI(title="Multi-Agent Research Assistant API", version="1.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+logger = logging.getLogger(__name__)
+if config.cors_origins():
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.cors_origins(),
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type", "X-API-Key"],
+    )
 
 _jobs: Dict[str, ResearchJob] = {}
 _jobs_lock = threading.Lock()
-_research_lock = threading.Lock()
 _dashboard = Path(__file__).parent / "dashboard" / "index.html"
+
+
+class JobCancelled(Exception):
+    """Stops graph execution after a running job is cancelled."""
+
+
+def require_api_key(x_api_key: Optional[str] = Header(default=None)) -> None:
+    expected = config.api_key()
+    if expected and (not x_api_key or not hmac.compare_digest(x_api_key, expected)):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key.")
+
+
+_hits: Dict[str, deque] = defaultdict(deque)
+_hits_lock = threading.Lock()
+
+
+def rate_limit(request: Request) -> None:
+    limit = config.rate_limit_per_minute()
+    if limit <= 0:
+        return
+    client_ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    with _hits_lock:
+        window = _hits[client_ip]
+        while window and now - window[0] > 60:
+            window.popleft()
+        if len(window) >= limit:
+            raise HTTPException(status_code=429, detail="Too many requests. Slow down.")
+        window.append(now)
+
+
+def _prune_jobs() -> None:
+    cutoff = datetime.now(timezone.utc).timestamp() - config.job_ttl_seconds()
+    finished = sorted(
+        (job for job in _jobs.values() if job.status in ("completed", "failed", "cancelled")),
+        key=lambda job: job.created_at,
+    )
+    for job in finished:
+        expired = datetime.fromisoformat(job.updated_at).timestamp() < cutoff
+        if expired or len(_jobs) > config.max_stored_jobs():
+            del _jobs[job.id]
 
 
 def _is_simple_question(question: str) -> bool:
@@ -88,7 +135,8 @@ def _friendly_error(exc: Exception) -> str:
             "reached. The run was bounded to avoid repeated retries. Try again "
             "shortly or select Fast research."
         )
-    return message
+    logger.exception("Research job failed", exc_info=exc)
+    return "Research could not be completed due to an internal service error."
 
 
 def _now() -> str:
@@ -100,6 +148,8 @@ def _add_event(job_id: str, event_type: str, payload: Any) -> None:
         job = _jobs.get(job_id)
         if not job:
             return
+        if job.status == "cancelled" and event_type != "job_cancelled":
+            raise JobCancelled()
         job.events.append({"type": event_type, "timestamp": _now(), "data": payload})
         job.updated_at = _now()
         job.evidence = evidence_snapshot()
@@ -115,21 +165,20 @@ def _run_job(job_id: str, request: ResearchRequest) -> None:
             return
         job.status = "running"
         job.updated_at = _now()
+        max_iterations = job.max_iterations
 
     try:
-        with _research_lock:
-            with _jobs_lock:
-                if _jobs[job_id].status == "cancelled":
-                    return
+        with _jobs_lock:
+            if _jobs[job_id].status == "cancelled":
+                return
 
-            clear_evidence_ledger()
-            result = run_research_graph(
-                question=request.question,
-                model_name=request.model or os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL),
-                max_iterations=job.max_iterations,
-                event_sink=lambda kind, data: _add_event(job_id, kind, data),
-            )
-            output = result.get("answer", "")
+        result = run_research_graph(
+            question=request.question,
+            model_name=request.model or os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL),
+            max_iterations=max_iterations,
+            event_sink=lambda kind, data: _add_event(job_id, kind, data),
+        )
+        output = result.get("answer", "")
 
         with _jobs_lock:
             job = _jobs[job_id]
@@ -138,6 +187,8 @@ def _run_job(job_id: str, request: ResearchRequest) -> None:
                 job.report = output
                 job.evidence = evidence_snapshot()
                 job.updated_at = _now()
+    except JobCancelled:
+        return
     except Exception as exc:
         error_message = _friendly_error(exc)
         with _jobs_lock:
@@ -148,7 +199,10 @@ def _run_job(job_id: str, request: ResearchRequest) -> None:
                 job.report = f"Research failed: {error_message}"
                 job.evidence = evidence_snapshot()
                 job.updated_at = _now()
-        _add_event(job_id, "job_failed", {"error": error_message})
+        try:
+            _add_event(job_id, "job_failed", {"error": error_message})
+        except JobCancelled:
+            return
 
 
 @app.get("/", include_in_schema=False)
@@ -161,7 +215,12 @@ def health() -> Dict[str, str]:
     return {"status": "ok", "groq_configured": str(bool(os.getenv("GROQ_API_KEY"))).lower()}
 
 
-@app.post("/api/research", response_model=ResearchJob, status_code=202)
+@app.post(
+    "/api/research",
+    response_model=ResearchJob,
+    status_code=202,
+    dependencies=[Depends(require_api_key), Depends(rate_limit)],
+)
 def start_research(request: ResearchRequest) -> ResearchJob:
     if not os.getenv("GROQ_API_KEY"):
         raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured.")
@@ -180,12 +239,17 @@ def start_research(request: ResearchRequest) -> ResearchJob:
         updated_at=timestamp,
     )
     with _jobs_lock:
+        _prune_jobs()
         _jobs[job_id] = job
     threading.Thread(target=_run_job, args=(job_id, request), daemon=True).start()
     return job
 
 
-@app.get("/api/research/{job_id}", response_model=ResearchJob)
+@app.get(
+    "/api/research/{job_id}",
+    response_model=ResearchJob,
+    dependencies=[Depends(require_api_key)],
+)
 def get_research(job_id: str) -> ResearchJob:
     with _jobs_lock:
         job = _jobs.get(job_id)
@@ -194,13 +258,20 @@ def get_research(job_id: str) -> ResearchJob:
         return job
 
 
-@app.get("/api/research/{job_id}/events")
+@app.get(
+    "/api/research/{job_id}/events",
+    dependencies=[Depends(require_api_key)],
+)
 def get_events(job_id: str) -> Dict[str, Any]:
     job = get_research(job_id)
     return {"job_id": job_id, "status": job.status, "events": job.events}
 
 
-@app.post("/api/research/{job_id}/cancel", response_model=ResearchJob)
+@app.post(
+    "/api/research/{job_id}/cancel",
+    response_model=ResearchJob,
+    dependencies=[Depends(require_api_key)],
+)
 def cancel_research(job_id: str) -> ResearchJob:
     with _jobs_lock:
         job = _jobs.get(job_id)
@@ -219,7 +290,12 @@ def cancel_research(job_id: str) -> ResearchJob:
     return snapshot
 
 
-@app.post("/api/research/{job_id}/retry", response_model=ResearchJob, status_code=202)
+@app.post(
+    "/api/research/{job_id}/retry",
+    response_model=ResearchJob,
+    status_code=202,
+    dependencies=[Depends(require_api_key), Depends(rate_limit)],
+)
 def retry_research(job_id: str) -> ResearchJob:
     with _jobs_lock:
         job = _jobs.get(job_id)

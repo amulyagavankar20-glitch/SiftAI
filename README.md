@@ -49,3 +49,13 @@ python -m uvicorn api:app --host 127.0.0.1 --port 8000
 ```
 
 Configure secrets in `.env`; never commit that file.
+
+For deployed use, set `SIFTAI_API_KEY` and send it as `X-API-Key`. Configure
+`CORS_ORIGINS` explicitly when the dashboard is hosted on another origin.
+Retrieved URLs are restricted to public HTTP(S) hosts and response bodies are
+size-limited to reduce SSRF and resource-exhaustion risk.
+
+The included Docker image intentionally runs one worker because jobs are
+currently held in process memory. Do not increase the worker count until job
+state is moved to shared storage; use the built-in TTL and job cap to bound
+memory usage.

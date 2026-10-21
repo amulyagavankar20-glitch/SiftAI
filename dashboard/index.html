@@ -103,6 +103,12 @@
         .replace(/'/g, "&#039;");
     }
 
+    function authHeaders(extra) {
+      let key = "";
+      try { key = sessionStorage.getItem("siftai_key") || ""; } catch (_) {}
+      return Object.assign({}, extra || {}, key ? {"X-API-Key": key} : {});
+    }
+
     function safeUrl(url) {
       if (!url) return "#";
       try {
@@ -156,9 +162,14 @@
       started = Date.now();
       $("status").textContent = "starting";
       try {
+        if (!sessionStorage.getItem("siftai_key") && !window.__keyAsked) {
+          window.__keyAsked = true;
+          const key = prompt("API key (leave blank if none):");
+          if (key) sessionStorage.setItem("siftai_key", key);
+        }
         const response = await fetch("/api/research", {
           method: "POST",
-          headers: {"Content-Type": "application/json"},
+          headers: authHeaders({"Content-Type": "application/json"}),
           body: JSON.stringify({question, max_iterations: Number($("iterations").value)})
         });
         const job = await response.json();
@@ -170,7 +181,7 @@
         currentJobId = job.id;
         const refresh = async () => {
           try {
-            const res = await fetch(`/api/research/${job.id}`);
+            const res = await fetch(`/api/research/${job.id}`, {headers: authHeaders()});
             if (res.ok) render(await res.json());
           } catch (_) {}
         };

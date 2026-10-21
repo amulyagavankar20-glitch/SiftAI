@@ -32,6 +32,7 @@ Open `http://127.0.0.1:8000`.
 - Do not add another process-global evidence ledger.
 - Keep provider-specific code behind an adapter.
 - Bound all external calls with timeouts.
+- Pin production dependencies and update them deliberately.
 - Keep simple questions to four iterations and complex reviews to six or fewer.
 - Cap model output and do not automatically retry LLM rate-limit responses.
 - Never pass unbounded page content to the model.

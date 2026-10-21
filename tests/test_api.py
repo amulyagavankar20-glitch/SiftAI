@@ -82,3 +82,14 @@ def test_cancel_job_does_not_deadlock(client, monkeypatch):
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
     assert cancelled.json()["events"][-1]["type"] == "job_cancelled"
+
+
+def test_invalid_runtime_settings_use_safe_defaults(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "not-a-number")
+    monkeypatch.setenv("JOB_TTL_SECONDS", "-1")
+    monkeypatch.setenv("MAX_STORED_JOBS", "0")
+    import config
+
+    assert config.rate_limit_per_minute() == 10
+    assert config.job_ttl_seconds() == 3600
+    assert config.max_stored_jobs() == 200

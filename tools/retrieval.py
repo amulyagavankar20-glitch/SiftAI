@@ -1,5 +1,5 @@
 import io
-from pathlib import Path
+from collections import OrderedDict
 from typing import Any, Dict
 
 import requests
@@ -9,8 +9,10 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 from schemas.evidence import PDFParseInput, PageFetchInput
+from tools.security import safe_get
 
-PAGE_CACHE: Dict[str, str] = {}
+PAGE_CACHE: "OrderedDict[str, str]" = OrderedDict()
+PAGE_CACHE_MAX = 200
 USER_AGENT = "ResearchAgent/1.0"
 
 
@@ -21,43 +23,37 @@ def fetch_page(url: str) -> Dict[str, Any]:
         return {"url": url, "text": "", "error": "Invalid URL scheme. Only HTTP and HTTPS are supported."}
 
     if url in PAGE_CACHE:
+        PAGE_CACHE.move_to_end(url)
         return {"url": url, "text": PAGE_CACHE[url], "cached": True}
 
     try:
-        response = requests.get(
-            url,
-            headers={"User-Agent": USER_AGENT},
-            timeout=15,
-        )
-        response.raise_for_status()
-    except requests.RequestException as exc:
+        body = safe_get(url, {"User-Agent": USER_AGENT}, timeout=15)
+    except (requests.RequestException, ValueError) as exc:
         return {"url": url, "text": "", "error": f"Page fetch failed: {exc}"}
 
-    soup = BeautifulSoup(response.text, "html.parser")
+    soup = BeautifulSoup(body.decode("utf-8", errors="replace"), "html.parser")
     for element in soup(["script", "style", "nav", "footer", "header", "aside"]):
         element.decompose()
     text = " ".join(soup.stripped_strings)[:6000]
     PAGE_CACHE[url] = text
+    while len(PAGE_CACHE) > PAGE_CACHE_MAX:
+        PAGE_CACHE.popitem(last=False)
     return {"url": url, "text": text, "status": "success"}
 
 
 @tool("parse_pdf", args_schema=PDFParseInput)
 def parse_pdf(url_or_path: str) -> Dict[str, Any]:
-    """Download or open a PDF and extract text from its first pages."""
+    """Download a public PDF URL and extract text from its first pages."""
+    if not url_or_path.startswith(("http://", "https://")):
+        return {
+            "source": url_or_path,
+            "text": "",
+            "error": f"File not found: {url_or_path} (local paths are not supported)",
+        }
     try:
-        if url_or_path.startswith(("http://", "https://")):
-            response = requests.get(
-                url_or_path,
-                headers={"User-Agent": USER_AGENT},
-                timeout=20,
-            )
-            response.raise_for_status()
-            reader = PdfReader(io.BytesIO(response.content))
-        else:
-            path = Path(url_or_path)
-            if not path.is_file():
-                return {"source": url_or_path, "text": "", "error": f"File not found: {url_or_path}"}
-            reader = PdfReader(path)
+        reader = PdfReader(
+            io.BytesIO(safe_get(url_or_path, {"User-Agent": USER_AGENT}, timeout=20))
+        )
     except (requests.RequestException, OSError, ValueError, PdfReadError) as exc:
         return {"source": url_or_path, "text": "", "error": f"PDF access failed: {exc}"}
 

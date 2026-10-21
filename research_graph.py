@@ -5,7 +5,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 
-from agent import DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_GROQ_MODEL
+from config import DEFAULT_GROQ_MODEL, DEFAULT_MAX_OUTPUT_TOKENS
 from knowledge_graph import save_research_graph
 from schemas.research import ResearchState
 from tools.evaluation import evaluate_answer, finalize_report

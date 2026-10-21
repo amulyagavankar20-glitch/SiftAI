@@ -2,14 +2,15 @@ from langchain.agents import AgentExecutor, create_tool_calling_agent
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_groq import ChatGroq
 
+from config import (
+    DEFAULT_GROQ_MODEL,
+    DEFAULT_MAX_EXECUTION_TIME,
+    DEFAULT_MAX_OUTPUT_TOKENS,
+)
 from tools.evaluation import evaluate_answer, finalize_report
 from tools.extraction import check_contradictions, extract_claims
 from tools.retrieval import fetch_page, parse_pdf
 from tools.search import web_search
-
-DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
-DEFAULT_MAX_OUTPUT_TOKENS = 1000
-DEFAULT_MAX_EXECUTION_TIME = 75
 
 AGENT_ROLES = (
     "Paper Retrieval Agent",
