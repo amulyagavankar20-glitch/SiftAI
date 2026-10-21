@@ -28,7 +28,7 @@ def web_search(
             else "y"
         )
 
-    result = search_with_fallback(search_query, max_results)
+    result = search_with_fallback(search_query, max_results, timelimit=timelimit)
     if not result["results"]:
         result["error"] = "No search results were returned by configured providers."
     if timelimit:

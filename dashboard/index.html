@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Research Agent</title>
+  <title>Multi-Agent Research Assistant</title>
   <style>
     :root {
       color-scheme: light;
@@ -45,23 +45,36 @@
     .claim { border-top: 1px solid var(--line); padding: 13px 0; line-height: 1.45; }
     .claim:first-of-type { border-top: 0; padding-top: 0; }
     .claim a { color: var(--blue); text-decoration: none; font-size: 12px; }
+    a { text-decoration: none; color: #464feb; }
+    tr th, tr td { border: 1px solid #e6e6e6; }
+    tr th { background-color: #f5f5f5; }
+    .roles { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 18px 0 0; }
+    .role { border: 1px solid #dfe3f5; border-radius: 999px; color: #464feb; background: #f5f6ff; padding: 6px 10px; font-size: 12px; font-weight: 600; }
+    .angle { margin: 18px 0 0; color: var(--muted); font-size: 13px; }
     .empty { color: var(--muted); line-height: 1.5; }
     @media (max-width: 850px) { .layout { grid-template-columns: 1fr; } header { padding: 0 16px; } main { padding: 24px 14px; } }
   </style>
 </head>
 <body>
-  <header><div class="logo">R</div><strong>Research Agent</strong><span>Evidence-first answers</span></header>
+  <header><div class="logo">S</div><strong>Multi-Agent Research Assistant</strong><span>Evidence-first literature reviews</span></header>
   <main>
     <div class="hero">
       <h1>What do you want to know?</h1>
-      <p>Search the web, inspect sources, and get a cited synthesis.</p>
+      <p>Turn a research topic into a source-backed literature review.</p>
+      <div class="roles" aria-label="Research agents">
+        <span class="role">Paper Retrieval</span>
+        <span class="role">Summarization</span>
+        <span class="role">Citation Verification</span>
+        <span class="role">Knowledge Graph</span>
+      </div>
+      <p class="angle">Research angle: compare single-agent and multi-agent systems, including factual consistency and citation accuracy.</p>
       <div class="searchbox">
         <textarea id="question" placeholder="Ask a research question..."></textarea>
         <div class="search-actions">
           <select id="iterations" title="Research depth">
-            <option value="8" selected>Fast research</option>
-            <option value="10">Balanced research</option>
-            <option value="14">Deep research</option>
+            <option value="4" selected>Fast research</option>
+            <option value="6">Balanced research</option>
+            <option value="6">Deep research</option>
           </select>
           <button id="start">Research →</button>
         </div>
@@ -78,34 +91,95 @@
   </main>
   <script>
     const $ = id => document.getElementById(id);
-    let timer, started;
-    function eventText(event) {
-      const name = event.type.replaceAll("_", " ");
-      if (event.type === "tool_started") return `${name}: ${event.data.tool}`;
-      if (event.type === "tool_completed") return `${name}: source processed`;
-      return `${name}: ${JSON.stringify(event.data)}`;
+    let timer, started, currentJobId;
+
+    function escapeHtml(str) {
+      if (str == null) return "";
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
     }
+
+    function safeUrl(url) {
+      if (!url) return "#";
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          return parsed.href;
+        }
+      } catch (_) {}
+      return "#";
+    }
+
+    function eventText(event) {
+      const name = escapeHtml((event.type || "").replaceAll("_", " "));
+      if (event.type === "tool_started") {
+        const toolName = event.data && event.data.tool ? event.data.tool : "tool";
+        return `${name}: <strong>${escapeHtml(toolName)}</strong>`;
+      }
+      if (event.type === "tool_completed") return `${name}: source processed`;
+      if (event.type === "tool_error" || event.type === "job_failed") {
+        const err = (event.data && event.data.error) ? event.data.error : "Error";
+        return `<span style="color:#d93025">${name}: ${escapeHtml(err)}</span>`;
+      }
+      const dataStr = typeof event.data === "object" ? JSON.stringify(event.data) : String(event.data || "");
+      return `${name}: ${escapeHtml(dataStr)}`;
+    }
+
     function render(job) {
       $("status").textContent = job.error ? `Failed: ${job.error}` : job.status;
       $("clock").textContent = started ? `${Math.round((Date.now() - started) / 1000)}s` : "";
-      $("events").innerHTML = job.events.length ? job.events.map(e =>
+      $("events").innerHTML = (job.events && job.events.length) ? job.events.map(e =>
         `<div class="event"><small>${new Date(e.timestamp).toLocaleTimeString()}</small>${eventText(e)}</div>`).join("") : "Waiting for activity...";
-      $("evidence").innerHTML = job.evidence.length ? job.evidence.map(c =>
-        `<div class="claim"><h3>${c.claim}</h3><a href="${c.source_url}" target="_blank" rel="noreferrer">${c.source_url}</a><br><small>${c.methodology || "Source evidence"} · ${c.confidence || "unrated"} confidence</small></div>`).join("") : "Claims will appear after source inspection.";
-      if (job.report) { $("report").textContent = job.report; $("report").classList.remove("empty"); }
-      if (job.status === "completed" || job.status === "failed") { clearInterval(timer); $("start").disabled = false; }
+      $("evidence").innerHTML = (job.evidence && job.evidence.length) ? job.evidence.map(c =>
+        `<div class="claim"><h3>${escapeHtml(c.claim)}</h3><a href="${safeUrl(c.source_url)}" target="_blank" rel="noreferrer noopener">${escapeHtml(c.source_url)}</a><br><small>${escapeHtml(c.methodology || "Source evidence")} · ${escapeHtml(c.confidence || "unrated")} confidence</small></div>`).join("") : "Claims will appear after source inspection.";
+      if (job.report) {
+        $("report").textContent = job.report;
+        $("report").classList.remove("empty");
+      }
+      if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
+        clearInterval(timer);
+        $("start").disabled = false;
+        $("start").textContent = "Research →";
+      }
     }
+
     $("start").onclick = async () => {
       const question = $("question").value.trim();
       if (!question) return alert("Enter a research question.");
-      $("start").disabled = true; $("report").textContent = "Researching..."; $("report").classList.remove("empty");
-      started = Date.now(); $("status").textContent = "starting";
-      const response = await fetch("/api/research", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({question, max_iterations: Number($("iterations").value)})});
-      const job = await response.json();
-      if (!response.ok) { $("status").textContent = job.detail || "Request failed"; $("start").disabled = false; return; }
-      const refresh = async () => render(await (await fetch(`/api/research/${job.id}`)).json());
-      await refresh(); timer = setInterval(refresh, 1500);
+      $("start").disabled = true;
+      $("report").textContent = "Researching...";
+      $("report").classList.remove("empty");
+      started = Date.now();
+      $("status").textContent = "starting";
+      try {
+        const response = await fetch("/api/research", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({question, max_iterations: Number($("iterations").value)})
+        });
+        const job = await response.json();
+        if (!response.ok) {
+          $("status").textContent = job.detail || "Request failed";
+          $("start").disabled = false;
+          return;
+        }
+        currentJobId = job.id;
+        const refresh = async () => {
+          try {
+            const res = await fetch(`/api/research/${job.id}`);
+            if (res.ok) render(await res.json());
+          } catch (_) {}
+        };
+        await refresh();
+        timer = setInterval(refresh, 1500);
+      } catch (err) {
+        $("status").textContent = `Error: ${err.message}`;
+        $("start").disabled = false;
+      }
     };
   </script>
 </body>

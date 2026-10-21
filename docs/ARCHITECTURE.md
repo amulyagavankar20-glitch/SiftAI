@@ -37,9 +37,33 @@
             │
 ┌───────────▼───────────┐
 │ Evidence persistence   │
-│ PostgreSQL + cache     │
+│ SQLite graph + cache   │
 └───────────────────────┘
 ```
+
+### Research roles
+
+The coordinator exposes four explicit roles in every run:
+
+- **Paper Retrieval Agent** searches for diverse papers and retrieves readable
+  pages or PDFs.
+- **Summarization Agent** produces the synthesis from recorded evidence only.
+- **Citation Verification Agent** checks quotes, source coverage, and
+  contradictions before synthesis.
+- **Knowledge Graph Agent** organizes papers, methods, datasets, and findings as
+  relationships in the final review.
+
+The current prototype implements these roles as bounded LangGraph nodes. Only
+the Summarization Agent calls the LLM; retrieval, citation verification, and
+knowledge-graph construction are explicit deterministic stages. This keeps the
+workflow observable and prevents an unconstrained tool-calling loop from
+consuming the provider budget.
+
+After retrieval, the Summarization Agent and Knowledge Graph Agent run as
+parallel LangGraph branches. The retrieval node also fetches at most two source
+pages concurrently. We deliberately do not run multiple Groq synthesis calls
+in parallel: that would increase token pressure and make rate limits more
+likely. Parallelism is used for I/O and deterministic graph work instead.
 
 ## 3. LangGraph workflow
 
@@ -82,8 +106,8 @@ The canonical state is defined in `schemas/research.py` and includes:
 - Partial/final answer
 - Error and cancellation state
 
-The current code contains this typed foundation. The API still uses the legacy
-`AgentExecutor`; migrating it to the graph is the next implementation step.
+The current code contains this typed foundation, and the API invokes the
+compiled LangGraph workflow in `research_graph.py`.
 
 ## 5. Source and citation model
 
@@ -152,7 +176,21 @@ Event examples:
 {"type": "answer_ready", "citation_count": 12}
 ```
 
-## 8. Persistence evolution
+## 8. Knowledge graph database
+
+The prototype persists the graph in `data/knowledge_graph.db`, an SQLite
+database ignored by Git. It contains:
+
+- `topics`: one research question per topic.
+- `papers`: retrieved paper/source identity and metadata.
+- `relationships`: topic-to-paper edges such as `supports`.
+
+SQLite is appropriate for the current single-process prototype because it
+requires no separate service and provides durable local history. The schema can
+later migrate to PostgreSQL or a graph database if multi-user traversal,
+semantic edges, or high write concurrency become requirements.
+
+## 9. Persistence evolution
 
 ### Prototype
 
@@ -175,7 +213,7 @@ Event examples:
 - Object storage for large source documents
 - Checkpointed LangGraph state
 
-## 9. Security boundaries
+## 10. Security boundaries
 
 - `.env` is server-only and ignored by Git.
 - Browser clients receive job data, never provider secrets.

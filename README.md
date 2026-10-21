@@ -1,10 +1,29 @@
-# SiftAI
+# SiftAI — Multi-Agent Research Assistant
 
-Evidence-first autonomous research for Perplexity-style answers.
+Evidence-first autonomous research for literature reviews.
 
-SiftAI plans a research question, searches the web, retrieves sources, extracts
-verifiable claims, checks coverage and contradictions, and synthesizes a cited
-report with visible research activity.
+SiftAI coordinates four research roles: Paper Retrieval, Summarization, Citation
+Verification, and Knowledge Graph. Together they plan a research topic, retrieve
+papers and web sources, extract verifiable claims, check coverage and
+contradictions, and synthesize a cited literature review with visible research
+activity.
+
+The default research angle compares single-agent and multi-agent systems while
+tracking factual consistency and citation accuracy. The evidence ledger prevents
+the synthesis step from inventing claims, quotes, or references.
+
+Research budgets are adaptive: short factual questions use at most four graph
+steps, while comparison and literature-review questions use at most six. The
+workflow is an explicit LangGraph with Paper Retrieval, Summarization, Citation
+Verification, Knowledge Graph, and finalization nodes. Only the summarization
+node calls the LLM; retrieval and verification are bounded deterministic stages.
+The Summarization and Knowledge Graph nodes run in parallel after retrieval, and
+two source pages are fetched concurrently. The knowledge graph is persisted in
+the local SQLite database at `data/knowledge_graph.db`.
+Model output is capped and automatic LLM retries are disabled so a run does not
+continue consuming tokens after a provider rate-limit response. A provider can
+still reject a request when the account is already rate-limited; SiftAI surfaces
+that failure and does not retry it.
 
 ## Documentation
 
@@ -16,15 +35,15 @@ report with visible research activity.
 ## Current status
 
 The repository currently contains a working Groq/FastAPI/dashboard prototype,
-typed research-state foundations, and a replaceable search-provider layer. The
-next implementation step is migrating the legacy tool loop to the documented
-LangGraph workflow.
+typed research-state foundations, role-oriented orchestration, and a replaceable
+search-provider layer. The API uses the bounded LangGraph workflow; future work
+can add richer graph edges and durable multi-user storage.
 
 ## Run locally
 
 ```powershell
 conda activate agentic
-cd "C:\Amulya\Projects\New folder"
+cd "C:\Amulya\Projects\SiftAI"
 pip install -r requirements.txt
 python -m uvicorn api:app --host 127.0.0.1 --port 8000
 ```

@@ -11,25 +11,27 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from agent import build_research_agent
-from callbacks.research_stream import ResearchStreamHandler
-from tools.extraction import clear_evidence_ledger, evidence_snapshot
+from research_graph import run_research_graph
+from tools.extraction import clear_evidence_ledger, evidence_snapshot, set_job_evidence_ledger
 
 load_dotenv()
 
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+RATE_LIMIT_SAFE_MAX_ITERATIONS = 6
 
 
 class ResearchRequest(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
     model: Optional[str] = Field(default=None, min_length=1)
-    max_iterations: int = Field(default=8, ge=4, le=16)
+    max_iterations: int = Field(default=6, ge=3, le=10)
 
 
 class ResearchJob(BaseModel):
     id: str
     question: str
-    status: Literal["queued", "running", "completed", "failed"]
+    model: Optional[str] = None
+    max_iterations: int = 6
+    status: Literal["queued", "running", "completed", "failed", "cancelled"]
     created_at: str
     updated_at: str
     events: List[Dict[str, Any]] = Field(default_factory=list)
@@ -38,7 +40,7 @@ class ResearchJob(BaseModel):
     error: Optional[str] = None
 
 
-app = FastAPI(title="Research Agent API", version="1.0.0")
+app = FastAPI(title="Multi-Agent Research Assistant API", version="1.0.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -52,63 +54,101 @@ _research_lock = threading.Lock()
 _dashboard = Path(__file__).parent / "dashboard" / "index.html"
 
 
+def _is_simple_question(question: str) -> bool:
+    words = question.split()
+    lower_question = question.lower()
+    complex_markers = (
+        "compare",
+        "comparison",
+        "literature review",
+        "systematic review",
+        "analyze",
+        "analysis",
+        "evaluate",
+        "trade-off",
+        "versus",
+        " vs ",
+    )
+    return len(words) <= 18 and not any(
+        marker in lower_question for marker in complex_markers
+    )
+
+
+def _effective_iterations(question: str, requested: int) -> int:
+    if _is_simple_question(question):
+        return min(requested, 4)
+    return min(requested, RATE_LIMIT_SAFE_MAX_ITERATIONS)
+
+
+def _friendly_error(exc: Exception) -> str:
+    message = str(exc)
+    if "429" in message or "rate_limit_exceeded" in message.lower():
+        return (
+            "Research stopped because the configured Groq model rate limit was "
+            "reached. The run was bounded to avoid repeated retries. Try again "
+            "shortly or select Fast research."
+        )
+    return message
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
 def _add_event(job_id: str, event_type: str, payload: Any) -> None:
     with _jobs_lock:
-        job = _jobs[job_id]
+        job = _jobs.get(job_id)
+        if not job:
+            return
         job.events.append({"type": event_type, "timestamp": _now(), "data": payload})
         job.updated_at = _now()
         job.evidence = evidence_snapshot()
 
 
 def _run_job(job_id: str, request: ResearchRequest) -> None:
+    # Initialize thread-isolated evidence ledger for this research job
+    set_job_evidence_ledger([])
+
     with _jobs_lock:
-        _jobs[job_id].status = "running"
-        _jobs[job_id].updated_at = _now()
+        job = _jobs.get(job_id)
+        if not job or job.status == "cancelled":
+            return
+        job.status = "running"
+        job.updated_at = _now()
 
     try:
-        # The current evidence tools use a process-level ledger, so serialize jobs.
         with _research_lock:
+            with _jobs_lock:
+                if _jobs[job_id].status == "cancelled":
+                    return
+
             clear_evidence_ledger()
-            executor = build_research_agent(
+            result = run_research_graph(
+                question=request.question,
                 model_name=request.model or os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL),
-                max_iterations=request.max_iterations,
-                max_execution_time=180,
+                max_iterations=job.max_iterations,
+                event_sink=lambda kind, data: _add_event(job_id, kind, data),
             )
-            result = executor.invoke(
-                {"input": request.question, "chat_history": []},
-                config={
-                    "callbacks": [
-                        ResearchStreamHandler(
-                            event_sink=lambda kind, data: _add_event(job_id, kind, data)
-                        )
-                    ]
-                },
-            )
-            output = result.get("output", "")
-            if not output or output == "Agent stopped due to max iterations.":
-                output = (
-                    "The research run reached its tool-call budget before the "
-                    "report could be finalized. Increase Research depth and retry."
-                )
+            output = result.get("answer", "")
+
         with _jobs_lock:
             job = _jobs[job_id]
-            job.status = "completed"
-            job.report = output
-            job.evidence = evidence_snapshot()
-            job.updated_at = _now()
+            if job.status != "cancelled":
+                job.status = "completed"
+                job.report = output
+                job.evidence = evidence_snapshot()
+                job.updated_at = _now()
     except Exception as exc:
+        error_message = _friendly_error(exc)
         with _jobs_lock:
             job = _jobs[job_id]
-            job.status = "failed"
-            job.error = str(exc)
-            job.report = f"Research failed: {exc}"
-            job.evidence = evidence_snapshot()
-            job.updated_at = _now()
-        _add_event(job_id, "job_failed", {"error": str(exc)})
+            if job.status != "cancelled":
+                job.status = "failed"
+                job.error = error_message
+                job.report = f"Research failed: {error_message}"
+                job.evidence = evidence_snapshot()
+                job.updated_at = _now()
+        _add_event(job_id, "job_failed", {"error": error_message})
 
 
 @app.get("/", include_in_schema=False)
@@ -127,9 +167,14 @@ def start_research(request: ResearchRequest) -> ResearchJob:
         raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured.")
     job_id = uuid.uuid4().hex
     timestamp = _now()
+    effective_iterations = _effective_iterations(
+        request.question, request.max_iterations
+    )
     job = ResearchJob(
         id=job_id,
         question=request.question,
+        model=request.model,
+        max_iterations=effective_iterations,
         status="queued",
         created_at=timestamp,
         updated_at=timestamp,
@@ -153,3 +198,40 @@ def get_research(job_id: str) -> ResearchJob:
 def get_events(job_id: str) -> Dict[str, Any]:
     job = get_research(job_id)
     return {"job_id": job_id, "status": job.status, "events": job.events}
+
+
+@app.post("/api/research/{job_id}/cancel", response_model=ResearchJob)
+def cancel_research(job_id: str) -> ResearchJob:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Research job not found.")
+        should_cancel = job.status in ("queued", "running")
+        if should_cancel:
+            job.status = "cancelled"
+            job.error = "Job cancelled by user."
+            job.updated_at = _now()
+        snapshot = job.model_copy(deep=True)
+    if should_cancel:
+        _add_event(job_id, "job_cancelled", {"message": "Job cancelled by user."})
+        with _jobs_lock:
+            snapshot = _jobs[job_id].model_copy(deep=True)
+    return snapshot
+
+
+@app.post("/api/research/{job_id}/retry", response_model=ResearchJob, status_code=202)
+def retry_research(job_id: str) -> ResearchJob:
+    with _jobs_lock:
+        job = _jobs.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Research job not found.")
+        question = job.question
+        model = job.model
+        max_iterations = job.max_iterations
+    return start_research(
+        ResearchRequest(
+            question=question,
+            model=model,
+            max_iterations=max_iterations,
+        )
+    )

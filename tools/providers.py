@@ -1,6 +1,6 @@
 import os
 import time
-from typing import Any, Dict, List, Protocol
+from typing import Any, Dict, List, Optional, Protocol
 
 import requests
 from ddgs import DDGS
@@ -8,7 +8,9 @@ from ddgs.exceptions import DDGSException
 
 
 class SearchProvider(Protocol):
-    def search(self, query: str, max_results: int) -> List[Dict[str, Any]]:
+    def search(
+        self, query: str, max_results: int, timelimit: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
         ...
 
 
@@ -18,20 +20,30 @@ class TavilySearchProvider:
     def __init__(self, api_key: str) -> None:
         self.api_key = api_key
 
-    def search(self, query: str, max_results: int) -> List[Dict[str, Any]]:
+    def search(
+        self,
+        query: str,
+        max_results: int,
+        timelimit: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        payload: Dict[str, Any] = {
+            "api_key": self.api_key,
+            "query": query,
+            "max_results": max_results,
+            "include_answer": False,
+            "include_raw_content": False,
+        }
+        time_range_map = {"d": "day", "w": "week", "m": "month", "y": "year"}
+        if timelimit and timelimit in time_range_map:
+            payload["time_range"] = time_range_map[timelimit]
+
         response = requests.post(
             self.endpoint,
-            json={
-                "api_key": self.api_key,
-                "query": query,
-                "max_results": max_results,
-                "include_answer": False,
-                "include_raw_content": False,
-            },
+            json=payload,
             timeout=15,
         )
         response.raise_for_status()
-        payload = response.json()
+        payload_data = response.json()
         return [
             {
                 "title": item.get("title", ""),
@@ -39,14 +51,22 @@ class TavilySearchProvider:
                 "snippet": item.get("content", "")[:400],
                 "published": item.get("published_date", "Unknown"),
             }
-            for item in payload.get("results", [])
+            for item in payload_data.get("results", [])
         ]
 
 
 class DDGSSearchProvider:
-    def search(self, query: str, max_results: int) -> List[Dict[str, Any]]:
+    def search(
+        self,
+        query: str,
+        max_results: int,
+        timelimit: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         with DDGS() as client:
-            raw_results = client.text(query=query, max_results=max_results)
+            kwargs: Dict[str, Any] = {"query": query, "max_results": max_results}
+            if timelimit:
+                kwargs["timelimit"] = timelimit
+            raw_results = client.text(**kwargs)
             return [
                 {
                     "title": item.get("title", ""),
@@ -54,7 +74,8 @@ class DDGSSearchProvider:
                     "snippet": item.get("body", "")[:400],
                     "published": item.get("date", "Unknown"),
                 }
-                for item in raw_results
+                for item in (raw_results or [])
+                if isinstance(item, dict)
             ]
 
 
@@ -71,12 +92,13 @@ def search_with_fallback(
     query: str,
     max_results: int,
     retries_per_provider: int = 2,
+    timelimit: Optional[str] = None,
 ) -> Dict[str, Any]:
     errors: List[str] = []
     for provider in configured_search_providers():
         for attempt in range(retries_per_provider):
             try:
-                results = provider.search(query, max_results)
+                results = provider.search(query, max_results, timelimit=timelimit)
                 if results:
                     return {
                         "query": query,

@@ -6,7 +6,7 @@ Use the existing Conda environment:
 
 ```powershell
 conda activate agentic
-cd "C:\Amulya\Projects\New folder"
+cd "C:\Amulya\Projects\SiftAI"
 pip install -r requirements.txt
 ```
 
@@ -32,6 +32,8 @@ Open `http://127.0.0.1:8000`.
 - Do not add another process-global evidence ledger.
 - Keep provider-specific code behind an adapter.
 - Bound all external calls with timeouts.
+- Keep simple questions to four iterations and complex reviews to six or fewer.
+- Cap model output and do not automatically retry LLM rate-limit responses.
 - Never pass unbounded page content to the model.
 - Emit structured events for user-visible stages.
 - Return explicit errors; do not silently manufacture sources or answers.
@@ -52,7 +54,6 @@ Before considering a workflow change complete:
 
 ## Important architectural boundary
 
-The current application is a prototype. `api.py` still invokes the legacy
-`AgentExecutor`. The target architecture in `ARCHITECTURE.md` is authoritative
-for new work: implement the LangGraph workflow before adding more autonomous
-tool behavior.
+The current application uses the bounded LangGraph workflow in
+`research_graph.py`. Keep role boundaries explicit and do not reintroduce an
+unconstrained `AgentExecutor` tool loop.
