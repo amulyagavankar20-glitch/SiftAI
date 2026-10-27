@@ -2,7 +2,7 @@ import sqlite3
 from pathlib import Path
 from typing import Dict, Iterable, List
 
-DEFAULT_DATABASE_PATH = Path(__file__).parent / "data" / "knowledge_graph.db"
+DEFAULT_DATABASE_PATH = Path(__file__).parent.parent / "data" / "knowledge_graph.db"
 
 
 def _connect(database_path: Path) -> sqlite3.Connection:

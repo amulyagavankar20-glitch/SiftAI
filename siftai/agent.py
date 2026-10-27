@@ -2,7 +2,7 @@ from langchain.agents import AgentExecutor, create_tool_calling_agent
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_groq import ChatGroq
 
-from config import (
+from .config import (
     DEFAULT_GROQ_MODEL,
     DEFAULT_MAX_EXECUTION_TIME,
     DEFAULT_MAX_OUTPUT_TOKENS,

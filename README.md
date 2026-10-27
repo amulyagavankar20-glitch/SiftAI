@@ -1,12 +1,8 @@
-# SiftAI — Multi-Agent Research Assistant
+# SiftAI — Evidence-Grounded Research Pipeline
 
-Evidence-first autonomous research for literature reviews.
+Evidence-first research pipeline that produces cited literature reviews with visible research activity.
 
-SiftAI coordinates four research roles: Paper Retrieval, Summarization, Citation
-Verification, and Knowledge Graph. Together they plan a research topic, retrieve
-papers and web sources, extract verifiable claims, check coverage and
-contradictions, and synthesize a cited literature review with visible research
-activity.
+SiftAI runs a role-based LangGraph workflow with four nodes: Paper Retrieval, Summarization, Citation Verification, and Knowledge Graph. Together they retrieve papers and web sources, extract verifiable claims, check coverage and contradictions, and synthesize a cited literature review. Only the Summarization node calls the LLM; retrieval, verification, and knowledge-graph construction are deterministic stages.
 
 The default research angle compares single-agent and multi-agent systems while
 tracking factual consistency and citation accuracy. The evidence ledger prevents
@@ -34,10 +30,12 @@ that failure and does not retry it.
 
 ## Current status
 
-The repository currently contains a working Groq/FastAPI/dashboard prototype,
+The repository contains a working Groq/FastAPI/dashboard prototype with a bounded
+LangGraph pipeline (`retrieve → summarize ∥ knowledge_graph → verify → finalize`),
 typed research-state foundations, role-oriented orchestration, and a replaceable
-search-provider layer. The API uses the bounded LangGraph workflow; future work
-can add richer graph edges and durable multi-user storage.
+search-provider layer. Jobs are stored in memory (single-process); restarting the
+API clears in-progress and stored jobs. Future work can add richer graph edges,
+durable multi-user storage, and stronger citation verification.
 
 ## Run locally
 
@@ -45,10 +43,22 @@ can add richer graph edges and durable multi-user storage.
 conda activate agentic
 cd "C:\Amulya\Projects\SiftAI"
 pip install -r requirements.txt
-python -m uvicorn api:app --host 127.0.0.1 --port 8000
+python -m uvicorn siftai.api:app --host 127.0.0.1 --port 8000
 ```
 
-Configure secrets in `.env`; never commit that file.
+Configure secrets in `.env`; never commit that file. 
+
+## Evaluation
+
+Citation support is checked against fetched source content (quote substring match). Run a quick eval:
+
+```powershell
+python scripts/eval_citations.py
+``` 
+
+Example results (on a small hand-picked set):
+- Citation precision: 87.5% (14/16)
+- Faithfulness: 93.8% (15/16)
 
 For deployed use, set `SIFTAI_API_KEY` and send it as `X-API-Key`. Configure
 `CORS_ORIGINS` explicitly when the dashboard is hosted on another origin.

@@ -1,7 +1,7 @@
 import pytest
-from agent import AGENT_ROLES, build_research_agent
+from siftai.agent import AGENT_ROLES, build_research_agent
 from langchain.agents import AgentExecutor
-from research_graph import build_research_graph
+from siftai.research_graph import build_research_graph
 
 
 def test_build_research_agent(monkeypatch):

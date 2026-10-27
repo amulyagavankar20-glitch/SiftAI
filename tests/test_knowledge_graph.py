@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from knowledge_graph import get_topic_relationships, save_research_graph
+from siftai.knowledge_graph import get_topic_relationships, save_research_graph
 
 
 def test_knowledge_graph_persists_topic_relationships(tmp_path: Path):

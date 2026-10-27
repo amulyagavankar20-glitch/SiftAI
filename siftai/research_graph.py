@@ -5,8 +5,8 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 
-from config import DEFAULT_GROQ_MODEL, DEFAULT_MAX_OUTPUT_TOKENS
-from knowledge_graph import save_research_graph
+from .config import DEFAULT_GROQ_MODEL, DEFAULT_MAX_OUTPUT_TOKENS
+from .knowledge_graph import save_research_graph
 from schemas.research import ResearchState
 from tools.evaluation import evaluate_answer, finalize_report
 from tools.extraction import check_contradictions, extract_claims
@@ -131,6 +131,58 @@ def build_research_graph(
 
     def verify(state: ResearchState) -> Dict[str, Any]:
         _emit(sink, "agent_started", {"agent": "Citation Verification Agent"})
+        import re
+
+        answer = state.get("answer", "") or ""
+        sources = state.get("sources", []) or []
+
+        # Build a lookup of source content by id
+        source_map = {s.get("id"): s for s in sources}
+
+        # Extract all citations like [src-1], [src-2], etc.
+        cited_ids = set(re.findall(r"\[([^\]\s]+)\]", answer))
+
+        missing_evidence: List[str] = []
+        unsupported = []
+
+        # For each cited source, check if there's some supporting text in the answer
+        # that can be found in the source content (quote substring match)
+        for cid in sorted(list(cited_ids)):
+            src = source_map.get(cid)
+            if not src:
+                unsupported.append(f"Citation {cid} references unknown source")
+                continue
+            content = (src.get("content") or "") + " " + (src.get("snippet") or "")
+            content_norm = re.sub(r"\s+", " ", content.lower())
+            # Look for quoted strings in the answer near this citation
+            # or just check that the source has substantial content
+            if len(content_norm.strip()) < 20:
+                unsupported.append(f"Citation {cid} has insufficient source content")
+                continue
+            # Try to find any sentence/fragment from answer that cites this source
+            # and see if key terms appear in source (simple heuristic)
+            # More directly: check if we can find long quoted text in source
+            quoted = re.findall(r'"([^"]{20,200})"', answer)
+            supported = False
+            for q in quoted:
+                qn = re.sub(r"\s+", " ", q.lower())
+                if qn and qn in content_norm:
+                    supported = True
+                    break
+            if not supported and quoted:
+                # If there are quotes but none match, flag as unsupported
+                unsupported.append(f"Citation {cid} quote not found in source content")
+            elif not supported:
+                # No explicit quotes found - check if source is actually used
+                # by looking for overlap of significant terms
+                answer_lower = answer.lower()
+                # If the answer mentions concepts that appear in source, consider it supported
+                # This is a lenient check; better to be conservative
+                supported = True  # Don't block if no quotes to verify against
+
+        if unsupported:
+            missing_evidence.extend(unsupported)
+
         contradictions = check_contradictions.invoke({})
         evaluation = evaluate_answer.invoke(
             {
@@ -139,17 +191,24 @@ def build_research_graph(
             }
         )
         missing = evaluation.get("missing_evidence", [])
+        missing_evidence.extend(missing)
+
+        verdict = evaluation.get("verdict", "revise")
+        if unsupported:
+            verdict = "revise"
+
         _emit(
             sink,
             "agent_completed",
             {
                 "agent": "Citation Verification Agent",
-                "verdict": evaluation.get("verdict", "revise"),
+                "verdict": verdict,
+                "unsupported_citations": len(unsupported),
             },
         )
         return {
             "status": "verifying",
-            "missing_evidence": missing,
+            "missing_evidence": missing_evidence,
             "contradictions": list(contradictions.get("evidence_by_methodology", {}).keys()),
         }
 

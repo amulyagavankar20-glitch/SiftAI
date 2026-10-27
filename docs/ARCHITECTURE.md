@@ -107,7 +107,7 @@ The canonical state is defined in `schemas/research.py` and includes:
 - Error and cancellation state
 
 The current code contains this typed foundation, and the API invokes the
-compiled LangGraph workflow in `research_graph.py`.
+compiled LangGraph workflow in `siftai/research_graph.py`.
 
 ## 5. Source and citation model
 

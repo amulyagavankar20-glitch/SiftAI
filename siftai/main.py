@@ -2,7 +2,7 @@ import os
 
 from dotenv import load_dotenv
 
-from agent import build_research_agent
+from .agent import build_research_agent
 from callbacks.research_stream import ResearchStreamHandler
 
 load_dotenv()

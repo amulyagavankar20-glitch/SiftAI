@@ -15,8 +15,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-import config
-from research_graph import run_research_graph
+from . import config
+from .research_graph import run_research_graph
 from tools.extraction import evidence_snapshot, set_job_evidence_ledger
 
 load_dotenv()
@@ -57,7 +57,7 @@ if config.cors_origins():
 
 _jobs: Dict[str, ResearchJob] = {}
 _jobs_lock = threading.Lock()
-_dashboard = Path(__file__).parent / "dashboard" / "index.html"
+_dashboard = Path(__file__).parent.parent / "dashboard" / "index.html"
 
 
 class JobCancelled(Exception):

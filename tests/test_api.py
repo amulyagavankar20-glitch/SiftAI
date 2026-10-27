@@ -1,6 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
-from api import app, _effective_iterations, _jobs, _jobs_lock
+from siftai.api import app, _effective_iterations, _jobs, _jobs_lock
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def test_dashboard_endpoint(client):
 
 def test_research_endpoints(client, monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "dummy_key_for_test")
-    monkeypatch.setattr("api._run_job", lambda job_id, req: None)
+    monkeypatch.setattr("siftai.api._run_job", lambda job_id, req: None)
 
     # Start research job
     res = client.post("/api/research", json={"question": "What is reinforcement learning?", "max_iterations": 6})
@@ -73,7 +73,7 @@ def test_research_budget_is_adaptive():
 
 def test_cancel_job_does_not_deadlock(client, monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "dummy_key_for_test")
-    monkeypatch.setattr("api._run_job", lambda job_id, req: None)
+    monkeypatch.setattr("siftai.api._run_job", lambda job_id, req: None)
     res = client.post("/api/research", json={"question": "Compare agent systems"})
     assert res.status_code == 202
     job_id = res.json()["id"]
@@ -88,7 +88,7 @@ def test_invalid_runtime_settings_use_safe_defaults(monkeypatch):
     monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "not-a-number")
     monkeypatch.setenv("JOB_TTL_SECONDS", "-1")
     monkeypatch.setenv("MAX_STORED_JOBS", "0")
-    import config
+    from siftai import config
 
     assert config.rate_limit_per_minute() == 10
     assert config.job_ttl_seconds() == 3600

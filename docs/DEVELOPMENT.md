@@ -21,7 +21,7 @@ TAVILY_API_KEY=optional_tavily_key
 ## Run the application
 
 ```powershell
-python -m uvicorn api:app --host 127.0.0.1 --port 8000
+python -m uvicorn siftai.api:app --host 127.0.0.1 --port 8000
 ```
 
 Open `http://127.0.0.1:8000`.
@@ -56,5 +56,5 @@ Before considering a workflow change complete:
 ## Important architectural boundary
 
 The current application uses the bounded LangGraph workflow in
-`research_graph.py`. Keep role boundaries explicit and do not reintroduce an
+`siftai/research_graph.py`. Keep role boundaries explicit and do not reintroduce an
 unconstrained `AgentExecutor` tool loop.

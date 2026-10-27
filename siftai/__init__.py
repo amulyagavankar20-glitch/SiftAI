@@ -1,0 +1,1 @@
+﻿"""SiftAI application package."""

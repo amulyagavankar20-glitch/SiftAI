@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import api
+from siftai import api
 from tools.security import check_public_url
 
 

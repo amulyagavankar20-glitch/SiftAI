@@ -9,4 +9,5 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt pytest httpx
       - run: python -m pytest -q
+      - run: python -m compileall -q siftai tools schemas callbacks tests
       - run: docker build -t siftai .

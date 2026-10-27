@@ -9,4 +9,4 @@ USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"
 # 1 worker: jobs are held in process memory (see README/notes before scaling out)
-CMD ["gunicorn","-k","uvicorn.workers.UvicornWorker","-w","1","--timeout","120","-b","0.0.0.0:8000","api:app"]
+CMD ["gunicorn", "-k", "uvicorn.workers.UvicornWorker", "-w", "1", "--timeout", "120", "-b", "0.0.0.0:8000", "siftai.api:app"]
