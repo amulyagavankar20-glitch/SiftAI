@@ -1,66 +1,42 @@
 # SiftAI Roadmap
 
-## Current baseline
+## Completed on `feat/evidence-first-upgrade`
 
-- Groq model integration
-- FastAPI service
-- Browser dashboard
-- Bounded search and retrieval output
-- Evidence-ledger prototype
-- Typed research state
-- Search provider abstraction with Tavily and DDGS
+- LangGraph nodes with conditional follow-up retrieval
+- Per-job evidence ledger + quote-in-source claim verification
+- Source ranking and deduplication
+- Contradiction detection
+- Knowledge graph relations beyond flat `supports`
+- SQLite durable jobs / events / evidence
+- Token usage tracking
+- Expanded evaluation harness
 
-## MVP phase 1: controlled research engine
+## Next (still open)
 
-**Goal:** replace the legacy free-form tool loop with a predictable workflow.
+### Retrieval depth
+- Jina Reader / Firecrawl integration
+- Better PDF section extraction
+- Canonical URL handling and stronger domain allow/deny lists
 
-- Build LangGraph nodes and conditional edges
-- Move evidence into per-job state
-- Add source ranking and deduplication
-- Add citation records and verification
-- Preserve bounded time and iteration budgets
+### Verification quality
+- Optional embedding similarity layer for paraphrase support
+- LLM-as-judge verifier with a strict, citation-only prompt
+- Per-sentence citation alignment in the final report
 
-## MVP phase 2: reliable retrieval
+### Product surface
+- True SSE streaming endpoint
+- Dashboard showing live stages, evidence ledger, and verification badges
+- Clear incomplete / low-confidence UI states
 
-- Add Tavily credentials and test provider fallback
-- Add Jina Reader or Firecrawl
-- Improve PDF extraction
-- Add retries, timeouts, and canonical URL handling
-- Add source quality and recency scoring
+### Scale
+- PostgreSQL + Redis worker queue
+- LangGraph checkpoints / resume
+- Multi-user auth isolation
 
-## MVP phase 3: streaming product surface
+## Definition of done for a strong portfolio version
 
-- Add SSE event streaming
-- Add cancellation and retry endpoints
-- Render inline citations and source cards
-- Display partial answer and evidence updates
-- Add useful error and empty-result states
-
-## MVP phase 4: persistence and evaluation
-
-- Persist jobs, sources, citations, and events
-- Create a fixed evaluation question set
-- Measure citation quality and runtime
-- Add token and provider usage tracking
-- Add regression tests for failure paths
-
-## Production hardening
-
-- Authentication and user isolation
-- PostgreSQL and Redis
-- Background worker queue
-- LangGraph checkpoints and resume
-- SSRF protection and content sanitization
-- Rate limiting and usage quotas
-- Observability, alerts, and backups
-- CI/CD and deployment
-
-## Definition of done for the MVP
-
-- A user can submit a question and receive a cited report.
-- At least one search provider failure can recover through fallback or retry.
-- Every displayed factual claim has a source relationship.
-- An incomplete run is explicitly labeled incomplete.
-- The UI shows live workflow stages and source evidence.
-- Research jobs do not share evidence.
-- The system respects configured time, iteration, and content budgets.
+- Every displayed factual claim maps to a verified quote
+- Weak evidence triggers bounded follow-up search
+- Evaluation suite (≥20 questions) reports citation + claim metrics honestly
+- Jobs survive process restart
+- UI exposes stages, sources, and verification status
