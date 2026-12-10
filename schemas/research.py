@@ -9,6 +9,7 @@ ResearchStatus = Literal[
     "planning",
     "searching",
     "fetching",
+    "extracting",
     "verifying",
     "synthesizing",
     "completed",
@@ -26,6 +27,8 @@ class SourceRecord(BaseModel):
     published: Optional[str] = None
     source_type: Literal["web", "pdf", "api"] = "web"
     quality_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    relevance_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    rank_score: float = Field(default=0.0, ge=0.0, le=1.0)
     fetched: bool = False
     error: Optional[str] = None
 
@@ -37,6 +40,13 @@ class CitationRecord(BaseModel):
     quote: str
     confidence: Literal["high", "medium", "low"] = "medium"
     verified: bool = False
+    support_score: float = Field(default=0.0, ge=0.0, le=1.0)
+
+
+class TokenUsage(BaseModel):
+    input_tokens: int = 0
+    output_tokens: int = 0
+    total_tokens: int = 0
 
 
 class ResearchState(TypedDict, total=False):
@@ -46,14 +56,18 @@ class ResearchState(TypedDict, total=False):
     status: ResearchStatus
     sub_questions: List[str]
     search_queries: List[str]
-    sources: List[SourceRecord]
-    citations: List[CitationRecord]
+    sources: List[dict]
+    claims: List[dict]
+    citations: List[dict]
     missing_evidence: List[str]
     contradictions: List[str]
     answer: str
     error: Optional[str]
     iteration: int
     max_iterations: int
+    followup_rounds: int
+    max_followups: int
+    token_usage: dict
     started_at: datetime
     updated_at: datetime
     cancelled: bool
@@ -64,6 +78,7 @@ def new_research_state(
     question: str,
     model: str,
     max_iterations: int,
+    max_followups: int = 2,
 ) -> ResearchState:
     now = datetime.now()
     return {
@@ -74,6 +89,7 @@ def new_research_state(
         "sub_questions": [],
         "search_queries": [],
         "sources": [],
+        "claims": [],
         "citations": [],
         "missing_evidence": [],
         "contradictions": [],
@@ -81,6 +97,9 @@ def new_research_state(
         "error": None,
         "iteration": 0,
         "max_iterations": max_iterations,
+        "followup_rounds": 0,
+        "max_followups": max_followups,
+        "token_usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
         "started_at": now,
         "updated_at": now,
         "cancelled": False,
@@ -94,15 +113,16 @@ def state_snapshot(state: ResearchState) -> Dict[str, object]:
         "status": state.get("status"),
         "sub_questions": state.get("sub_questions", []),
         "search_queries": state.get("search_queries", []),
-        "sources": [source.model_dump() for source in state.get("sources", [])],
-        "citations": [
-            citation.model_dump() for citation in state.get("citations", [])
-        ],
+        "sources": state.get("sources", []),
+        "claims": state.get("claims", []),
+        "citations": state.get("citations", []),
         "missing_evidence": state.get("missing_evidence", []),
         "contradictions": state.get("contradictions", []),
         "answer": state.get("answer", ""),
         "error": state.get("error"),
         "iteration": state.get("iteration", 0),
         "max_iterations": state.get("max_iterations", 0),
+        "followup_rounds": state.get("followup_rounds", 0),
+        "token_usage": state.get("token_usage", {}),
         "cancelled": state.get("cancelled", False),
     }
